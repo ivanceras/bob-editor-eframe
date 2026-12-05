@@ -327,6 +327,7 @@ struct DrawingApp {
     drag_target: Option<DragTarget>,
     text: String,
     file_path: Option<PathBuf>,
+    theme: egui::Theme,
 }
 
 impl Default for DrawingApp {
@@ -342,6 +343,7 @@ impl Default for DrawingApp {
             drag_target: None,
             text: String::new(),
             file_path: None,
+            theme: egui::Theme::Dark,
         }
     }
 }
@@ -485,6 +487,7 @@ impl DrawingApp {
 }
 impl eframe::App for DrawingApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        ui.set_theme(self.theme);
         // Keyboard shortcuts: Ctrl+Z (Undo), Enter/Escape (Finish curve), Delete/Backspace
         ui.input_mut(|i| {
             if i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z) {
@@ -528,6 +531,25 @@ impl eframe::App for DrawingApp {
                     }
                     if ui.button("Export As... (Ctrl+Shift+E)").clicked() {
                         //self.save_file_as();
+                        ui.close();
+                    }
+                });
+
+                ui.menu_button("View", |ui| {
+                    let light_mark = match self.theme{
+                        egui::Theme::Light => "✓",
+                        egui::Theme::Dark => " ",
+                    };
+                    if ui.button(format!("{light_mark} Light theme")).clicked() {
+                        self.theme = egui::Theme::Light;
+                        ui.close();
+                    }
+                    let dark_mark = match self.theme{
+                        egui::Theme::Light => " ",
+                        egui::Theme::Dark => "✓",
+                    };
+                    if ui.button(format!("{dark_mark} Dark theme")).clicked() {
+                        self.theme = egui::Theme::Dark;
                         ui.close();
                     }
                 });
