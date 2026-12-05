@@ -553,6 +553,26 @@ impl eframe::App for DrawingApp {
                         ui.close();
                     }
                 });
+
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let theme_text = if matches!(self.theme, egui::Theme::Light) {
+                        "☀ Light Mode"
+                    } else {
+                        "🌙 Dark Mode"
+                    };
+                    if ui.button(theme_text).clicked() {
+                        match self.theme{
+                            egui::Theme::Light => {
+                                self.theme = egui::Theme::Dark;
+                            }
+                            egui::Theme::Dark => {
+                                self.theme = egui::Theme::Light;
+                            }
+                        }
+                    }
+                });
+
             });
         });
 
@@ -668,7 +688,11 @@ impl eframe::App for DrawingApp {
             let (response, painter) =
                 ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
             // White canvas background
-            painter.rect_filled(response.rect, 0.0, Color32::BLACK);
+            let color = match self.theme{
+                egui::Theme::Light => Color32::WHITE,
+                egui::Theme::Dark => Color32::BLACK,
+            };
+            painter.rect_filled(response.rect, 0.0, color);
             match self.tool {
                 Tool::Select => {
                     // Click to select shape
