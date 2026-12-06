@@ -199,7 +199,7 @@ impl DrawItem {
 
         for h in self.handles() {
             painter.rect(
-                Rect::from_center_size(h + canvas_origin, Vec2::splat(9.0)),
+                Rect::from_center_size(h + canvas_origin, Vec2::splat(12.0)),
                 1.0,
                 Color32::WHITE,
                 sel_stroke,
