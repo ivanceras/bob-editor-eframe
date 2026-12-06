@@ -1,4 +1,3 @@
-
 use rfd::FileDialog;
 use std::{fs, path::PathBuf};
 
@@ -105,7 +104,7 @@ fn sample_catmull_rom(points: &[Pos2], subdivisions: usize) -> Vec<Pos2> {
 }
 
 impl DrawItem {
-    fn paint(&self, painter: &Painter) {
+    fn paint(&self, painter: &Painter, canvas_origin: Vec2) {
         match self {
             DrawItem::Curve {
                 points,
@@ -114,6 +113,10 @@ impl DrawItem {
             } => {
                 if points.len() >= 2 {
                     let smooth_pts = sample_catmull_rom(points, 20);
+                    let smooth_pts: Vec<Pos2> = smooth_pts
+                        .iter()
+                        .map(|p| *p + canvas_origin)
+                        .collect();
                     painter.line(smooth_pts, Stroke::new(*width, *color));
                 }
             }
@@ -124,7 +127,7 @@ impl DrawItem {
                 width,
                 filled,
             } => {
-                let rect = Rect::from_two_pos(*start, *end);
+                let rect = Rect::from_two_pos(*start + canvas_origin, *end + canvas_origin);
                 let fill = if *filled {
                     *color
                 } else {
@@ -146,7 +149,7 @@ impl DrawItem {
                     Color32::TRANSPARENT
                 };
                 let stroke = Stroke::new(*width, *color);
-                painter.circle(*center, *radius, fill, stroke);
+                painter.circle(*center + canvas_origin, *radius, fill, stroke);
             }
         }
     }
@@ -174,7 +177,7 @@ impl DrawItem {
         }
     }
 
-    fn paint_selection(&self, painter: &Painter) {
+    fn paint_selection(&self, painter: &Painter, canvas_origin: Vec2) {
         let sel_stroke = Stroke::new(1.5, Color32::from_rgb(0, 120, 215));
         match self {
             DrawItem::Curve { points, .. } => {
@@ -182,21 +185,21 @@ impl DrawItem {
                 let hull_stroke =
                     Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 120, 215, 140));
                 for seg in points.windows(2) {
-                    painter.line_segment([seg[0], seg[1]], hull_stroke);
+                    painter.line_segment([seg[0] + canvas_origin, seg[1] + canvas_origin], hull_stroke);
                 }
             }
             DrawItem::Rectangle { start, end, .. } => {
-                let rect = Rect::from_two_pos(*start, *end).expand(3.0);
+                let rect = Rect::from_two_pos(*start + canvas_origin, *end + canvas_origin).expand(3.0);
                 painter.rect_stroke(rect, 0.0, sel_stroke, StrokeKind::Outside);
             }
             DrawItem::Circle { center, radius, .. } => {
-                painter.circle_stroke(*center, *radius + 3.0, sel_stroke);
+                painter.circle_stroke(*center + canvas_origin, *radius + 3.0, sel_stroke);
             }
         }
 
         for h in self.handles() {
             painter.rect(
-                Rect::from_center_size(h, Vec2::splat(9.0)),
+                Rect::from_center_size(h + canvas_origin, Vec2::splat(9.0)),
                 1.0,
                 Color32::WHITE,
                 sel_stroke,
@@ -205,7 +208,7 @@ impl DrawItem {
         }
     }
 
-    fn hit_test(&self, pos: Pos2) -> bool {
+    fn hit_test(&self, pos: Pos2, canvas_origin: Vec2) -> bool {
         let tolerance = 8.0;
         match self {
             DrawItem::Curve { points, width, .. } => {
@@ -213,7 +216,7 @@ impl DrawItem {
                 if points.iter().any(|p| p.distance(pos) <= pad) {
                     return true;
                 }
-                let smooth_pts = sample_catmull_rom(points, 16);
+                let smooth_pts = sample_catmull_rom(&points, 16);
                 smooth_pts
                     .windows(2)
                     .any(|seg| dist_to_segment(pos, seg[0], seg[1]) <= pad)
@@ -328,6 +331,9 @@ struct DrawingApp {
     text: String,
     file_path: Option<PathBuf>,
     theme: egui::Theme,
+    canvas_size: Vec2,
+    show_toolbar: bool,
+    show_editor: bool,
 }
 
 impl Default for DrawingApp {
@@ -344,11 +350,20 @@ impl Default for DrawingApp {
             text: String::new(),
             file_path: None,
             theme: egui::Theme::Dark,
+            canvas_size: Vec2::new(1600.0, 1200.0),
+            show_toolbar: true,
+            show_editor: true,
         }
     }
 }
 
 impl DrawingApp {
+    fn file_path_display(&self) -> String {
+        match &self.file_path {
+            None => "Untitled.md".to_string(),
+            Some(file_path) => format!("{}", file_path.display()),
+        }
+    }
 
     fn open_file(&mut self) {
         if let Some(path) = FileDialog::new()
@@ -360,7 +375,7 @@ impl DrawingApp {
                 Ok(content) => {
                     self.text = content;
                     //self.status = format!("Opened {}", path.display());
-                    //self.file_path = Some(path);
+                    self.file_path = Some(path);
                     //self.dirty = false;
                 }
                 Err(err) => {
@@ -369,7 +384,6 @@ impl DrawingApp {
             }
         }
     }
-
 
     fn save_file(&mut self) {
         if let Some(path) = &self.file_path {
@@ -388,14 +402,11 @@ impl DrawingApp {
     }
 
     fn save_file_as(&mut self) {
-        if let Some(path) = FileDialog::new()
-            .set_file_name("untitled.txt")
-            .save_file()
-        {
+        if let Some(path) = FileDialog::new().set_file_name("untitled.txt").save_file() {
             match fs::write(&path, &self.text) {
                 Ok(_) => {
                     //self.status = format!("Saved to {}", path.display());
-                    //self.file_path = Some(path);
+                    self.file_path = Some(path);
                     //self.dirty = false;
                 }
                 Err(err) => {
@@ -510,6 +521,7 @@ impl eframe::App for DrawingApp {
             }
         });
 
+        // TOP MENU BAR
         egui::Panel::top("menu_bar").show_inside(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
@@ -536,7 +548,19 @@ impl eframe::App for DrawingApp {
                 });
 
                 ui.menu_button("View", |ui| {
-                    let light_mark = match self.theme{
+                    if ui
+                        .checkbox(&mut self.show_toolbar, "Show Toolbar")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    if ui
+                        .checkbox(&mut self.show_editor, "Show Text Editor")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    let light_mark = match self.theme {
                         egui::Theme::Light => "✓",
                         egui::Theme::Dark => " ",
                     };
@@ -544,7 +568,7 @@ impl eframe::App for DrawingApp {
                         self.theme = egui::Theme::Light;
                         ui.close();
                     }
-                    let dark_mark = match self.theme{
+                    let dark_mark = match self.theme {
                         egui::Theme::Light => " ",
                         egui::Theme::Dark => "✓",
                     };
@@ -554,6 +578,12 @@ impl eframe::App for DrawingApp {
                     }
                 });
 
+                ui.with_layout(
+                    egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                    |ui| {
+                        ui.strong(self.file_path_display());
+                    },
+                );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let theme_text = if matches!(self.theme, egui::Theme::Light) {
@@ -562,7 +592,7 @@ impl eframe::App for DrawingApp {
                         "🌙 Dark Mode"
                     };
                     if ui.button(theme_text).clicked() {
-                        match self.theme{
+                        match self.theme {
                             egui::Theme::Light => {
                                 self.theme = egui::Theme::Dark;
                             }
@@ -572,292 +602,328 @@ impl eframe::App for DrawingApp {
                         }
                     }
                 });
-
             });
         });
 
-        // Top toolbar
-        egui::Panel::left("toolbar").default_size(200.0).show_inside(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.label("Tool:");
-                if ui
-                    .selectable_value(&mut self.tool, Tool::Select, "↖ Edit")
-                    .clicked()
-                {
-                    self.finish_active_curve();
-                }
-                if ui
-                    .selectable_value(&mut self.tool, Tool::Curve, "〰 Curve")
-                    .clicked()
-                {
-                    self.selected_idx = None;
-                }
-                if ui
-                    .selectable_value(&mut self.tool, Tool::Rectangle, "▭ Rectangle")
-                    .clicked()
-                {
-                    self.finish_active_curve();
-                    self.selected_idx = None;
-                }
-                if ui
-                    .selectable_value(&mut self.tool, Tool::Circle, "◯ Circle")
-                    .clicked()
-                {
-                    self.finish_active_curve();
-                    self.selected_idx = None;
-                }
-                ui.separator();
-                let mut style_changed = false;
-                ui.label("Color:");
-                if ui.color_edit_button_srgba(&mut self.color).changed() {
-                    style_changed = true;
-                }
-                ui.separator();
-                ui.label("Stroke:");
-                if ui
-                    .add(egui::Slider::new(&mut self.stroke_width, 1.0..=20.0).suffix(" px"))
-                    .changed()
-                {
-                    style_changed = true;
-                }
-                if self.tool != Tool::Curve {
-                    if ui.checkbox(&mut self.filled, "Fill").changed() {
-                        style_changed = true;
-                    }
-                }
-                // Live-update selected shape or active curve when style changes
-                if style_changed {
-                    if self.tool == Tool::Select {
-                        self.apply_style_to_selected();
-                    } else if let Some(DrawItem::Curve { color, width, .. }) =
-                        &mut self.current_item
-                    {
-                        *color = self.color;
-                        *width = self.stroke_width;
-                    }
-                }
-                if self.tool == Tool::Curve && self.current_item.is_some() {
-                    if ui.button("✓ Finish Curve (Enter)").clicked() {
-                        self.finish_active_curve();
-                    }
-                }
-                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                    if ui.button("Clear Canvas").clicked() {
-                        self.items.clear();
-                        self.current_item = None;
-                        self.selected_idx = None;
-                    }
-                    if ui
-                        .add_enabled(self.selected_idx.is_some(), egui::Button::new("Delete"))
-                        .clicked()
-                    {
-                        self.delete_selected();
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.items.is_empty() || self.current_item.is_some(),
-                            egui::Button::new("Undo (Ctrl+Z)"),
-                        )
-                        .clicked()
-                    {
-                        if self.current_item.is_some() {
-                            self.current_item = None;
-                        } else {
-                            self.items.pop();
+        // LEFT TOOLBAR
+        if self.show_toolbar {
+            egui::Panel::left("toolbar")
+                .default_size(200.0)
+                .show_inside(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label("Tool:");
+                        if ui
+                            .selectable_value(&mut self.tool, Tool::Select, "↖ Edit")
+                            .clicked()
+                        {
+                            self.finish_active_curve();
+                        }
+                        if ui
+                            .selectable_value(&mut self.tool, Tool::Curve, "〰 Curve")
+                            .clicked()
+                        {
                             self.selected_idx = None;
                         }
-                    }
-                });
-            });
-        });
-
-
-        // Interactive Drawing & Editing Canvas
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            egui::Panel::right("right editor").show(ui, |ui|{
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_sized(
-                        ui.available_size(),
-                        egui::TextEdit::multiline(&mut self.text)
-                            .font(egui::TextStyle::Monospace)
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-            });
-
-            let (response, painter) =
-                ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
-            // White canvas background
-            let color = match self.theme{
-                egui::Theme::Light => Color32::WHITE,
-                egui::Theme::Dark => Color32::BLACK,
-            };
-            painter.rect_filled(response.rect, 0.0, color);
-            match self.tool {
-                Tool::Select => {
-                    // Click to select shape
-                    if response.clicked() {
-                        if let Some(pos) = response.interact_pointer_pos() {
-                            self.selected_idx =
-                                self.items.iter().rposition(|item| item.hit_test(pos));
-                            self.sync_toolbar_from_selected();
+                        if ui
+                            .selectable_value(&mut self.tool, Tool::Rectangle, "▭ Rectangle")
+                            .clicked()
+                        {
+                            self.finish_active_curve();
+                            self.selected_idx = None;
                         }
-                    }
-                    // Start dragging a handle or moving a shape
-                    if response.drag_started() {
-                        if let Some(pos) = response.interact_pointer_pos() {
-                            let mut target = None;
-                            // 1. Check handles of currently selected shape first
+                        if ui
+                            .selectable_value(&mut self.tool, Tool::Circle, "◯ Circle")
+                            .clicked()
+                        {
+                            self.finish_active_curve();
+                            self.selected_idx = None;
+                        }
+                        ui.separator();
+                        let mut style_changed = false;
+                        ui.label("Color:");
+                        if ui.color_edit_button_srgba(&mut self.color).changed() {
+                            style_changed = true;
+                        }
+                        ui.separator();
+                        ui.label("Stroke:");
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut self.stroke_width, 1.0..=20.0).suffix(" px"),
+                            )
+                            .changed()
+                        {
+                            style_changed = true;
+                        }
+                        if self.tool != Tool::Curve {
+                            if ui.checkbox(&mut self.filled, "Fill").changed() {
+                                style_changed = true;
+                            }
+                        }
+                        // Live-update selected shape or active curve when style changes
+                        if style_changed {
+                            if self.tool == Tool::Select {
+                                self.apply_style_to_selected();
+                            } else if let Some(DrawItem::Curve { color, width, .. }) =
+                                &mut self.current_item
+                            {
+                                *color = self.color;
+                                *width = self.stroke_width;
+                            }
+                        }
+                        if self.tool == Tool::Curve && self.current_item.is_some() {
+                            if ui.button("✓ Finish Curve (Enter)").clicked() {
+                                self.finish_active_curve();
+                            }
+                        }
+                        ui.with_layout(
+                            egui::Layout::top_down_justified(egui::Align::Center),
+                            |ui| {
+                                if ui.button("Clear Canvas").clicked() {
+                                    self.items.clear();
+                                    self.current_item = None;
+                                    self.selected_idx = None;
+                                }
+                                if ui
+                                    .add_enabled(
+                                        self.selected_idx.is_some(),
+                                        egui::Button::new("Delete"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.delete_selected();
+                                }
+                                if ui
+                                    .add_enabled(
+                                        !self.items.is_empty() || self.current_item.is_some(),
+                                        egui::Button::new("Undo (Ctrl+Z)"),
+                                    )
+                                    .clicked()
+                                {
+                                    if self.current_item.is_some() {
+                                        self.current_item = None;
+                                    } else {
+                                        self.items.pop();
+                                        self.selected_idx = None;
+                                    }
+                                }
+                            },
+                        );
+                    });
+                });
+        }
+
+        // RIGHT RESIZABLE TEXT EDITOR
+        if self.show_editor {
+            egui::Panel::right("editor_panel")
+                .resizable(true)
+                .default_size(430.0)
+                .min_size(150.0)
+                .show(ui, |ui| {
+                    let editor_size = ui.available_size();
+
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_sized(
+                            editor_size,
+                            egui::TextEdit::multiline(&mut self.text)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                });
+        }
+
+        // CENTER SCROLLABLE DRAWING CANVAS
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::both().show(ui, |ui| {
+                let (response, painter) =
+                //ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+                ui.allocate_painter(self.canvas_size, Sense::click_and_drag());
+
+                let canvas_origin = response.rect.min.to_vec2();
+
+                // White canvas background
+                let color = match self.theme {
+                    egui::Theme::Light => Color32::WHITE,
+                    egui::Theme::Dark => Color32::BLACK,
+                };
+                painter.rect_filled(response.rect, 0.0, color);
+                //painter.rect_filled(Rect::EVERYTHING, 0.0, color);
+                match self.tool {
+                    Tool::Select => {
+                        // Click to select shape
+                        if response.clicked() {
+                            if let Some(pos) = response.interact_pointer_pos() {
+                                let pos = pos - canvas_origin;
+                                self.selected_idx =
+                                    self.items.iter().rposition(|item| item.hit_test(pos, canvas_origin));
+                                self.sync_toolbar_from_selected();
+                            }
+                        }
+                        // Start dragging a handle or moving a shape
+                        if response.drag_started() {
+                            if let Some(pos) = response.interact_pointer_pos() {
+                                let pos = pos - canvas_origin;
+                                let mut target = None;
+                                // 1. Check handles of currently selected shape first
+                                if let Some(idx) = self.selected_idx {
+                                    if let Some(item) = self.items.get_mut(idx) {
+                                        item.normalize_rect();
+                                        for (h_idx, h_pos) in item.handles().iter().enumerate() {
+                                            //let h_pos = *h_pos - canvas_origin;
+                                            if h_pos.distance(pos) <= 10.0 {
+                                                target = Some(DragTarget::Handle(h_idx));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                // 2. Otherwise check if clicking on any shape to select & move
+                                if target.is_none() {
+                                    if let Some(hit_idx) =
+                                        self.items.iter().rposition(|item| item.hit_test(pos, canvas_origin))
+                                    {
+                                        self.selected_idx = Some(hit_idx);
+                                        self.sync_toolbar_from_selected();
+                                        target = Some(DragTarget::Move);
+                                    } else {
+                                        self.selected_idx = None;
+                                    }
+                                }
+                                self.drag_target = target;
+                            }
+                        } else if response.dragged() {
+                            if let (Some(idx), Some(target)) = (self.selected_idx, self.drag_target)
+                            {
+                                if let Some(item) = self.items.get_mut(idx) {
+                                    match target {
+                                        DragTarget::Move => {
+                                            item.translate(response.drag_delta());
+                                        }
+                                        DragTarget::Handle(h_idx) => {
+                                            if let Some(pos) = response.interact_pointer_pos() {
+                                                let pos = pos - canvas_origin;
+                                                item.drag_handle(h_idx, pos);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if response.drag_stopped() {
                             if let Some(idx) = self.selected_idx {
                                 if let Some(item) = self.items.get_mut(idx) {
                                     item.normalize_rect();
-                                    for (h_idx, h_pos) in item.handles().iter().enumerate() {
-                                        if h_pos.distance(pos) <= 10.0 {
-                                            target = Some(DragTarget::Handle(h_idx));
-                                            break;
-                                        }
-                                    }
                                 }
                             }
-                            // 2. Otherwise check if clicking on any shape to select & move
-                            if target.is_none() {
-                                if let Some(hit_idx) =
-                                    self.items.iter().rposition(|item| item.hit_test(pos))
-                                {
-                                    self.selected_idx = Some(hit_idx);
-                                    self.sync_toolbar_from_selected();
-                                    target = Some(DragTarget::Move);
-                                } else {
-                                    self.selected_idx = None;
-                                }
-                            }
-                            self.drag_target = target;
+                            self.drag_target = None;
                         }
-                    } else if response.dragged() {
-                        if let (Some(idx), Some(target)) = (self.selected_idx, self.drag_target) {
-                            if let Some(item) = self.items.get_mut(idx) {
-                                match target {
-                                    DragTarget::Move => {
-                                        item.translate(response.drag_delta());
-                                    }
-                                    DragTarget::Handle(h_idx) => {
-                                        if let Some(pos) = response.interact_pointer_pos() {
-                                            item.drag_handle(h_idx, pos);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if response.drag_stopped() {
-                        if let Some(idx) = self.selected_idx {
-                            if let Some(item) = self.items.get_mut(idx) {
-                                item.normalize_rect();
-                            }
-                        }
-                        self.drag_target = None;
                     }
-                }
-                Tool::Curve => {
-                    // Click to place control points
-                    if response.clicked() {
-                        if let Some(pos) = response.interact_pointer_pos() {
-                            match &mut self.current_item {
-                                Some(DrawItem::Curve { points, .. }) => {
-                                    if points.last().map_or(true, |p| p.distance(pos) > 2.0) {
-                                        points.push(pos);
+                    Tool::Curve => {
+                        // Click to place control points
+                        if response.clicked() {
+                            if let Some(pos) = response.interact_pointer_pos() {
+                                let pos = pos - canvas_origin;
+                                match &mut self.current_item {
+                                    Some(DrawItem::Curve { points, .. }) => {
+                                        if points.last().map_or(true, |p| {
+                                            p.distance(pos) > 2.0
+                                        }) {
+                                            points.push(pos);
+                                        }
+                                    }
+                                    _ => {
+                                        self.current_item = Some(DrawItem::Curve {
+                                            points: vec![pos],
+                                            color: self.color,
+                                            width: self.stroke_width,
+                                        });
                                     }
                                 }
-                                _ => {
-                                    self.current_item = Some(DrawItem::Curve {
-                                        points: vec![pos],
+                            }
+                        }
+                        // Double-click finishes the curve
+                        if response.double_clicked() {
+                            self.finish_active_curve();
+                        }
+                    }
+                    Tool::Rectangle | Tool::Circle => {
+                        if let Some(pointer_pos) = response.interact_pointer_pos() {
+                            let pointer_pos = pointer_pos - canvas_origin;
+                            if response.drag_started() {
+                                self.current_item = Some(match self.tool {
+                                    Tool::Rectangle => DrawItem::Rectangle {
+                                        start: pointer_pos,
+                                        end: pointer_pos,
                                         color: self.color,
                                         width: self.stroke_width,
-                                    });
+                                        filled: self.filled,
+                                    },
+                                    Tool::Circle => DrawItem::Circle {
+                                        center: pointer_pos,
+                                        radius: 0.0,
+                                        color: self.color,
+                                        width: self.stroke_width,
+                                        filled: self.filled,
+                                    },
+                                    _ => unreachable!(),
+                                });
+                            } else if response.dragged() {
+                                match &mut self.current_item {
+                                    Some(DrawItem::Rectangle { end, .. }) => {
+                                        *end = pointer_pos;
+                                    }
+                                    Some(DrawItem::Circle { center, radius, .. }) => {
+                                        *radius = center.distance(pointer_pos);
+                                    }
+                                    _ => {}
                                 }
                             }
                         }
-                    }
-                    // Double-click finishes the curve
-                    if response.double_clicked() {
-                        self.finish_active_curve();
-                    }
-                }
-                Tool::Rectangle | Tool::Circle => {
-                    if let Some(pointer_pos) = response.interact_pointer_pos() {
-                        if response.drag_started() {
-                            self.current_item = Some(match self.tool {
-                                Tool::Rectangle => DrawItem::Rectangle {
-                                    start: pointer_pos,
-                                    end: pointer_pos,
-                                    color: self.color,
-                                    width: self.stroke_width,
-                                    filled: self.filled,
-                                },
-                                Tool::Circle => DrawItem::Circle {
-                                    center: pointer_pos,
-                                    radius: 0.0,
-                                    color: self.color,
-                                    width: self.stroke_width,
-                                    filled: self.filled,
-                                },
-                                _ => unreachable!(),
-                            });
-                        } else if response.dragged() {
-                            match &mut self.current_item {
-                                Some(DrawItem::Rectangle { end, .. }) => {
-                                    *end = pointer_pos;
-                                }
-                                Some(DrawItem::Circle { center, radius, .. }) => {
-                                    *radius = center.distance(pointer_pos);
-                                }
-                                _ => {}
+                        if response.drag_stopped() {
+                            if let Some(mut item) = self.current_item.take() {
+                                item.normalize_rect();
+                                self.items.push(item);
                             }
                         }
                     }
-                    if response.drag_stopped() {
-                        if let Some(mut item) = self.current_item.take() {
-                            item.normalize_rect();
-                            self.items.push(item);
+                }
+                // Render committed shapes
+                for item in &self.items {
+                    item.paint(&painter, canvas_origin);
+                }
+                // Render active preview shape (plus live cursor rubber-band & control handles for Curve)
+                if let Some(current) = &self.current_item {
+                    if let DrawItem::Curve {
+                        points,
+                        color,
+                        width,
+                    } = current
+                    {
+                        let mut preview_points = points.clone();
+                        if let Some(hover_pos) = response.hover_pos() {
+                            let hover_pos = hover_pos - canvas_origin;
+                            preview_points.push(hover_pos);
+                        }
+                        let previous_points: Vec<Pos2> = preview_points.iter().map(|p|*p-canvas_origin).collect();
+                        DrawItem::Curve {
+                            points: preview_points,
+                            color: *color,
+                            width: *width,
+                        }
+                        .paint(&painter, canvas_origin);
+                        current.paint_selection(&painter, canvas_origin);
+                    } else {
+                        current.paint(&painter, canvas_origin);
+                    }
+                }
+                // Render selection bounding box & control/resize handles on top
+                if self.tool == Tool::Select {
+                    if let Some(idx) = self.selected_idx {
+                        if let Some(item) = self.items.get(idx) {
+                            item.paint_selection(&painter, canvas_origin);
                         }
                     }
                 }
-            }
-            // Render committed shapes
-            for item in &self.items {
-                item.paint(&painter);
-            }
-            // Render active preview shape (plus live cursor rubber-band & control handles for Curve)
-            if let Some(current) = &self.current_item {
-                if let DrawItem::Curve {
-                    points,
-                    color,
-                    width,
-                } = current
-                {
-                    let mut preview_points = points.clone();
-                    if let Some(hover_pos) = response.hover_pos() {
-                        preview_points.push(hover_pos);
-                    }
-                    DrawItem::Curve {
-                        points: preview_points,
-                        color: *color,
-                        width: *width,
-                    }
-                    .paint(&painter);
-                    current.paint_selection(&painter);
-                } else {
-                    current.paint(&painter);
-                }
-            }
-            // Render selection bounding box & control/resize handles on top
-            if self.tool == Tool::Select {
-                if let Some(idx) = self.selected_idx {
-                    if let Some(item) = self.items.get(idx) {
-                        item.paint_selection(&painter);
-                    }
-                }
-            }
+            });
         });
-
     }
 }

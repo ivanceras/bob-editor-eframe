@@ -2,7 +2,10 @@
 name = "bob-editor-eframe"
 version = "0.1.0"
 edition = "2024"
+default-run = "bob-editor-eframe"
 
 [dependencies]
 eframe = "0.38.0"
 rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
